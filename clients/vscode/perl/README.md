@@ -9,6 +9,7 @@ Language Server and Debug Protocol Adapter for Perl
   * Syntax checking
   * Symbols in file
   * Symbols in workspace/directory
+  * Completion
   * Goto Definition
   * Find References
   * Call Signatures
@@ -397,5 +398,3 @@ YOUR LOCAL LAW. UNLESS REQUIRED BY LAW, NO COPYRIGHT HOLDER OR
 CONTRIBUTOR WILL BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, OR
 CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THE PACKAGE,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-

@@ -635,6 +635,8 @@ Language Server and Debug Protocol Adapter for Perl
 
 =item * Symbols in workspace/directory
 
+=item * Completion
+
 =item * Goto Definition
 
 =item * Find References
