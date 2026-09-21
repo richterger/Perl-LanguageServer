@@ -215,23 +215,157 @@ sub _filter_children
 
 # ---------------------------------------------------------------------------
 
+sub _get_document_vars
+    {
+    my ($self, $workspace, $uri) = @_ ;
+
+    my $files = $workspace -> files ;
+    my $text  = $files -> {$uri}{text} ;
+    return [] if (!$text) ;
+
+    my $vars = $files -> {$uri}{vars} ;
+    if (!$vars)
+        {
+        $vars = $workspace -> parse_perl_source ($uri, $text) ;
+        $files -> {$uri}{vars} = $vars ;
+        }
+
+    return $vars ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _get_completion_prefix
+    {
+    my ($self, $workspace, $uri, $pos) = @_ ;
+
+    my $files = $workspace -> files ;
+    my $text = $files -> {$uri}{text} ;
+    return ('', '') if (!$text) ;
+
+    my $line = $pos -> {line} ;
+    my $char = $pos -> {character} ;
+    $text =~ /(?:.*?\n){$line}(.*?)(?:\n|$)/ ;
+    my $data = $1 // '' ;
+    my $prefix = substr ($data, 0, $char) ;
+    $prefix =~ s/.*?([\$\@\%]?[a-zA-Z0-9_]*)$/$1/ ;
+
+    my $sigil = substr ($prefix, 0, 1) ;
+    $sigil = '' if ($sigil !~ /[\$\@\%]/) ;
+    my $bare = $sigil?substr ($prefix, 1):$prefix ;
+
+    return ($prefix, $bare, $sigil) ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _symbol_match_completion
+    {
+    my ($self, $symbol, $prefix, $bare, $sigil, $include_local_vars) = @_ ;
+
+    return if (!exists $symbol -> {definition}) ;
+    return if (!$include_local_vars && exists $symbol -> {localvar}) ;
+
+    my $name = $symbol -> {name} ;
+    return if (!$name) ;
+
+    if ($sigil)
+        {
+        return if ($name !~ /^\Q$sigil\E/) ;
+        return if ($bare ne '' && index (substr ($name, 1), $bare) != 0) ;
+        }
+    else
+        {
+        return if ($name =~ /^[\$\@\%]/) ;
+        return if ($prefix ne '' && index ($name, $prefix) != 0) ;
+        }
+
+    return 1 ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _symbol_to_completion_kind
+    {
+    my ($self, $symbol) = @_ ;
+
+    my %map =
+        (
+        2  => 9,   # module -> module
+        5  => 7,   # class  -> class
+        7  => 10,  # property -> property
+        12 => 3,   # function -> function
+        13 => 6,   # variable -> variable
+        14 => 21,  # constant -> constant
+        ) ;
+
+    return $map{$symbol -> {kind}} || 1 ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _symbol_to_completion_item
+    {
+    my ($self, $symbol) = @_ ;
+
+    my $detail = $symbol -> {detail} ;
+    my $documentation ;
+    if (exists $symbol -> {signature})
+        {
+        $detail ||= $symbol -> {signature}{label} ;
+        $documentation = $symbol -> {signature}{documentation} ;
+        }
+    if (!$detail && defined ($symbol -> {definition}) && $symbol -> {definition} ne '1')
+        {
+        $detail = $symbol -> {definition} ;
+        }
+
+    return
+        {
+        label => $symbol -> {name},
+        kind  => $self -> _symbol_to_completion_kind ($symbol),
+        ($detail?(detail => $detail):()),
+        ($documentation?(documentation => $documentation):()),
+        } ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _collect_completion_items
+    {
+    my ($self, $symbols, $prefix, $bare, $sigil, $items, $seen, $include_local_vars) = @_ ;
+
+    foreach my $symbol (@$symbols)
+        {
+        if ($self -> _symbol_match_completion ($symbol, $prefix, $bare, $sigil, $include_local_vars))
+            {
+            my $name = $symbol -> {name} ;
+            if (!exists $seen -> {$name})
+                {
+                $seen -> {$name} = 1 ;
+                push @$items, $self -> _symbol_to_completion_item ($symbol) ;
+                }
+            }
+
+        if (exists $symbol -> {children})
+            {
+            $self -> _collect_completion_items ($symbol -> {children}, $prefix, $bare, $sigil, $items, $seen, $include_local_vars) ;
+            }
+        }
+    }
+
+# ---------------------------------------------------------------------------
+
 sub _rpcreq_documentSymbol
     {
     my ($self, $workspace, $req) = @_ ;
 
     my $files = $workspace -> files ;
     my $uri   = $req -> params -> {textDocument}{uri} ;
-    my $text  = $files -> {$uri}{text} ;
-    return [] if (!$text) ;
+    my $vars  = $self -> _get_document_vars ($workspace, $uri) ;
+    return [] if (!@$vars) ;
 
     my $show_local_vars = $workspace -> show_local_vars ;
-    my $vars  = $files -> {$uri}{vars} ;
-
-    if (!$vars)
-        {
-        $vars = $workspace -> parse_perl_source ($uri, $text) ;
-        $files -> {$uri}{vars} = $vars ;
-        }
     my @vars ;
     foreach my $v (@$vars)
         {
@@ -249,6 +383,33 @@ sub _rpcreq_documentSymbol
         }
 
     return \@vars ;
+    }
+
+# ---------------------------------------------------------------------------
+
+sub _rpcreq_completion
+    {
+    my ($self, $workspace, $req) = @_ ;
+
+    my $uri = $req -> params -> {textDocument}{uri} ;
+    my $pos = $req -> params -> {position} ;
+
+    my ($prefix, $bare, $sigil) = $self -> _get_completion_prefix ($workspace, $uri, $pos) ;
+    my @items ;
+    my %seen ;
+
+    my $vars = $self -> _get_document_vars ($workspace, $uri) ;
+    $self -> _collect_completion_items ($vars, $prefix, $bare, $sigil, \@items, \%seen, 1) if ($vars) ;
+
+    my $symbols = $workspace -> symbols ;
+    foreach my $symbol_uri (sort keys %$symbols)
+        {
+        next if ($symbol_uri eq $uri) ;
+        $self -> _collect_completion_items ($symbols -> {$symbol_uri}, $prefix, $bare, $sigil, \@items, \%seen, 0) ;
+        last if (@items > 500) ;
+        }
+
+    return \@items ;
     }
 
 # ---------------------------------------------------------------------------
