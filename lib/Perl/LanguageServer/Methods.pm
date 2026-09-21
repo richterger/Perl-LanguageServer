@@ -17,6 +17,7 @@ sub _rpcreq_initialize
         if ($Perl::LanguageServer::debug1) ;
 
     $Perl::LanguageServer::workspace = Perl::LanguageServer::Workspace -> new ({ config => $req -> params }) ;
+    $Perl::LanguageServer::workspace -> set_file_associations ($req -> params -> {initializationOptions}{perl}{fileAssociations}) ;
 
     my $caps =
         {

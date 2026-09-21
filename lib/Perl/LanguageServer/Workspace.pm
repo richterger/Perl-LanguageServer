@@ -5,6 +5,7 @@ use strict;
 use Moose ;
 
 use File::Basename ;
+use File::Spec ();
 use Coro ;
 use Coro::AIO ;
 use Data::Dump qw{dump} ;
@@ -117,6 +118,13 @@ has 'disable_cache' =>
     is  => 'rw',
     ) ;
 
+has 'file_associations' =>
+    (
+    isa => 'HashRef',
+    is  => 'rw',
+    default => sub { {} },
+    ) ;
+
 # ---------------------------------------------------------------------------
 
 sub logger
@@ -124,6 +132,111 @@ sub logger
     my $self = shift ;
 
     Perl::LanguageServer::logger (undef, @_) ;
+    }
+
+# ----------------------------------------------------------------------------
+
+sub root_dir
+    {
+    my ($self) = @_ ;
+
+    my $root = $self -> config -> {rootUri} || return ;
+    my $rootpath = substr ($self -> uri_client2server ($root), 7) ;
+    $rootpath =~ s#^/(\w)%3A/#$1:/# ;
+
+    return $rootpath ;
+    }
+
+# ----------------------------------------------------------------------------
+
+sub normalize_association_path
+    {
+    my ($self, $path) = @_ ;
+
+    return if (!defined ($path) || ref ($path)) ;
+
+    $path = $self -> uri_client2server ($path) if ($path =~ /^file:/) ;
+    if ($path =~ s#^file://##)
+        {
+        $path =~ s#^/(\w)%3A/#$1:/# ;
+        }
+    else
+        {
+        $path = $self -> file_client2server ($path) ;
+        }
+
+    $path =~ s#\\#/#g ;
+    if ($path !~ m#^(?:/|[[:alpha:]]:/)#)
+        {
+        my $root = $self -> root_dir ;
+        $path = File::Spec -> canonpath (File::Spec -> catfile ($root, $path)) if ($root) ;
+        }
+
+    return $path ;
+    }
+
+# ----------------------------------------------------------------------------
+
+sub set_file_associations
+    {
+    my ($self, $associations) = @_ ;
+
+    if (!$associations || ref ($associations) ne 'HASH')
+        {
+        $self -> file_associations ({}) ;
+        return ;
+        }
+
+    my %normalized ;
+    foreach my $basename (keys %$associations)
+        {
+        my $paths = $associations -> {$basename} ;
+        $paths = [$paths] if (!ref ($paths)) ;
+        next if (ref ($paths) ne 'ARRAY') ;
+
+        my @paths = grep { defined && length } map { $self -> normalize_association_path ($_) } @$paths ;
+        next if (!@paths) ;
+        $normalized{$basename} = \@paths ;
+        }
+
+    $self -> file_associations (\%normalized) ;
+    }
+
+# ----------------------------------------------------------------------------
+
+sub associated_files
+    {
+    my ($self, $uri) = @_ ;
+
+    my $fn = substr ($self -> uri_client2server ($uri), 7) ;
+    $fn =~ s#^/(\w)%3A/#$1:/# ;
+    my $basename = basename ($fn) ;
+
+    return $self -> file_associations -> {$basename} || [] ;
+    }
+
+# ----------------------------------------------------------------------------
+
+sub load_associated_symbols
+    {
+    my ($self, $server, $uri) = @_ ;
+
+    foreach my $fn (@{$self -> associated_files ($uri)})
+        {
+        aio_stat ($fn) ;
+        if (!-f _)
+            {
+            $self -> logger ("associated file not found: $fn\n") ;
+            next ;
+            }
+
+        my $text ;
+        aio_load ($fn, $text) ;
+        next if (!defined ($text)) ;
+
+        my $assoc_uri = $self -> uri_server2client ('file://' . $fn) ;
+        $self -> symbols -> {$assoc_uri} = $self -> _parse_perl_source_cached (undef, $text, $fn, {}, $server) ;
+        }
     }
 
 # ----------------------------------------------------------------------------
@@ -363,4 +476,3 @@ sub add_diagnostic_messages
 
 
 1 ;
-

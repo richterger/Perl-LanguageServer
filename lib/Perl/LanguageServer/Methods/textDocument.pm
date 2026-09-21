@@ -283,6 +283,7 @@ sub _get_symbols
     my $uri = $req -> params -> {textDocument}{uri} ;
 
     my $name = $self -> get_symbol_from_doc ($workspace, $uri, $pos) ;
+    $workspace -> load_associated_symbols ($self, $uri) ;
 
     my $symbols = $workspace -> symbols ;
     #print STDERR "name=$name symbols = ", pp ($symbols), "\n" ;
@@ -333,6 +334,7 @@ sub _rpcreq_signatureHelp
     $self -> logger (pp($req -> params)) ;
 
     my ($name, $expr, $symbolpos, $endpos, $method) = $self -> get_symbol_before_left_parenthesis ($workspace, $uri, $pos) ;
+    $workspace -> load_associated_symbols ($self, $uri) ;
 
     return { signatures => [] } if (!$name) ;
 
