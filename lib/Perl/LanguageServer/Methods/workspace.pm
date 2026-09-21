@@ -97,6 +97,13 @@ sub _rpcnot_didChangeConfiguration
 
     $self -> logger ("ignore_dir = ", dump ( $workspace -> ignore_dir), "\n") ;
 
+    if (exists $req -> params -> {settings}{perl}{fileAssociations})
+        {
+        $workspace -> set_file_associations ($req -> params -> {settings}{perl}{fileAssociations}) ;
+        }
+
+    $self -> logger ("file_associations = ", dump ( $workspace -> file_associations), "\n") ;
+
     if (!exists ($workspace -> config -> {workspaceFolders}) || @{$workspace -> config -> {workspaceFolders} // []} == 0)
         {
         $workspace -> config -> {workspaceFolders} = [{ uri => $workspace -> config -> {rootUri} }] ;
